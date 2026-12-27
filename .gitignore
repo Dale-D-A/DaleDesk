@@ -1,0 +1,14 @@
+.venv/
+__pycache__/
+*.pyc
+*.json
+!sample.json
+*.bin
+*.dpapi
+*.xlsx
+*.log
+.env*
+.DS_Store
+build/
+dist/
+.ruff_cache/
