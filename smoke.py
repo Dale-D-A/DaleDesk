@@ -22,12 +22,26 @@ assert not w.mail_data
 with patch.object(w, "load_box") as read:
     w.poll_mail()
     read.assert_not_called()
-w.mail_data = {"Gmail": [("Hello", "Club", ""), ("Assignment due", "Teacher", "")]}
+w.mail_data = {
+    "学校邮箱": [("校车通知", "Teacher", ""), ("活动报名限时优惠", "shop", "")],
+    "163 邮箱": [("验证码 123456", "service", ""), ("新品广告", "store", "")],
+    "Gmail": [
+        ("Hello", "Club", ""),
+        ("Assignment due", "Teacher", ""),
+        ("Registration", "offers", "50% off"),
+    ],
+}
 
 
 def check_mail():
-    status, listing = w.mail_widgets
-    assert listing.count() == 2 and listing.item(0).text().startswith("★")
+    status, listing, select, buttons = w.mail_widgets
+    assert listing.count() == 1 and "校车" in listing.item(0).text()
+    select.setCurrentIndex(1)
+    assert listing.count() == 1 and "验证码" in listing.item(0).text()
+    listing.itemDoubleClicked.emit(listing.item(0))
+    assert not w.entries()
+    select.setCurrentIndex(2)
+    assert listing.count() == 1 and "Assignment" in listing.item(0).text()
     listing.itemDoubleClicked.emit(listing.item(0))
     QApplication.activeModalWidget().accept()
 

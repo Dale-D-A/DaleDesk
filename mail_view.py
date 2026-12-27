@@ -29,10 +29,60 @@ SERVERS = {"学校邮箱": "imap.qiye.163.com", "163 邮箱": "imap.163.com"}
 SCOPES = ["https://www.googleapis.com/auth/gmail.readonly"]
 GMAIL = "https://gmail.googleapis.com/gmail/v1/users/me/"
 BOXES = [*SERVERS, "Gmail"]
-PRIORITY = re.compile(
-    r"报名|活动|考试|作业|截止|提交|比赛|通知|deadline|assignment|due\b|invitation|registration|reminder|action required|competition|managebac",
+from PyQt5.QtWidgets import QTabBar
+from email.utils import parseaddr, parsedate_to_datetime
+from html import unescape
+
+ADS = re.compile(
+    r"广告|促销|折扣|优惠|特惠|满减|好物|限时抢|领券|秒杀|大促|拼团|返现|特卖|双十一|买一送|折起|低至|退订|售卖|团购|会员日|专享价|红包|优惠券|折扣码|抢购|最后疯抢|\b(?:sale|coupon|promotional|promo code|discount|shop now|buy now|limited.time offer|black friday|cyber monday|special offer|free trial|save big)\b|\d+\s*%\s*off",
     re.I,
 )
+OTP = re.compile(
+    r"验证码|校验码|动态口令|动态密码|登录码|安全码|一次性密码|身份验证代码|\b(?:otp|(?:verification|security|sign.in|log.in|login|confirmation|one.time|authentication|access|pass)\s*(?:code|pin|password)|passcode|your code is)\b",
+    re.I,
+)
+SCHOOL = re.compile(
+    r"考试|作业|测验|调课|停课|放假|返校|开学|家长会|班会|校车|课表|选课|教务|年级|校园|学生会|升学|奖学金|教师|成绩单|课程安排|学校通知|交作业|校园卡|请假|考场|补课|课堂|\b(?:school|campus|homework|assignment|exam|quiz|syllabus|timetable|managebac|class schedule|report card|scholarship|admissions|coursework|parent.teacher|deadline|action required)\b",
+    re.I,
+)
+EVENT = re.compile(
+    r"志愿者|志愿服务|社团|报名|讲座|研学|夏令营|冬令营|竞赛|比赛|赛事|活动安排|活动通知|活动邀请|校外活动|邀请函|参赛|参会|面试|录取|研讨会|工作坊|训练营|签到提醒|开幕式|招新|集训|实践项目|\b(?:event|competition|tournament|workshop|webinar|conference|invitation|invited|volunteer|club|hackathon|olympiad|registration|orientation|summer camp|internship|robotics|FRC|CAS|ISEF|seminar|interview|meeting|RSVP)\b",
+    re.I,
+)
+
+
+def classify(box, subject, sender, preview=""):
+    domain = parseaddr(sender)[1].rpartition("@")[2].lower()
+    if ADS.search(subject):
+        return ""
+    if OTP.search(subject):
+        return "验证码"
+    if ADS.search(sender + " " + preview):
+        return ""
+    if OTP.search(preview):
+        return "验证码"
+    if EVENT.search(subject + " " + preview):
+        return "活动"
+    if SCHOOL.search(subject + " " + sender + " " + preview):
+        return "学业"
+    if domain.endswith(
+        (".edu", ".edu.cn", ".ac.uk", ".managebac.com", ".managebac.cn")
+    ) or domain in ("managebac.cn", "managebac.com"):
+        return "学校通知"
+    if box == "学校邮箱" and re.search(
+        r"通知|公告|提醒|安排|通告|announcement|notice|reminder|update", subject, re.I
+    ):
+        return "学校通知"
+    return ""
+
+
+def format_info(box, info):
+    if box == "Gmail":
+        return unescape(info)
+    try:
+        return parsedate_to_datetime(info).astimezone().strftime("%m/%d %H:%M")
+    except (TypeError, ValueError, OverflowError):
+        return ""
 
 
 def credentials(root, box, value=None):
@@ -232,19 +282,36 @@ class Mail:
         d.resize(630, 420)
         layout = QVBoxLayout(d)
         row = QHBoxLayout()
-        select = QComboBox()
-        select.addItems(BOXES)
-        row.addWidget(select)
+        select = QTabBar()
+        select.setExpanding(True)
+        select.setDrawBase(False)
+        select.setStyleSheet(
+            "QTabBar::tab{padding:8px 14px;color:#495e80;background:#e5ebf5;border-radius:7px;margin:2px}QTabBar::tab:selected{background:#233e69;color:white}"
+        )
+        for name in BOXES:
+            select.addTab(name)
+        select.setCurrentIndex(getattr(self, "mail_index", 0))
+        layout.addWidget(select)
+
+        def selected():
+            return BOXES[select.currentIndex()]
+
+        def refresh():
+            box = selected()
+            if self.marker(box).exists():
+                self.load_box(box)
+
+        buttons = []
 
         def connect():
-            box = select.currentText()
+            box = selected()
             if box not in self.mail_busy:
                 data = setup(d, box)
                 if data:
                     self.load_box(box, data)
 
         def disconnect():
-            box = select.currentText()
+            box = selected()
             if box in self.mail_busy:
                 return
             if (
@@ -261,14 +328,11 @@ class Mail:
                 QMessageBox.warning(d, "断开失败", "请检查本机凭据存储权限。")
             self.render_mail()
 
-        for label, fn in [
-            ("连接", connect),
-            ("刷新全部", self.poll_mail),
-            ("断开", disconnect),
-        ]:
+        for label, fn in [("连接", connect), ("刷新", refresh), ("断开", disconnect)]:
             button = QPushButton(label)
             button.clicked.connect(fn)
             row.addWidget(button)
+            buttons.append(button)
         layout.addLayout(row)
         status = QLabel()
         status.setWordWrap(True)
@@ -276,36 +340,52 @@ class Mail:
         listing = QListWidget()
         layout.addWidget(listing)
         layout.addWidget(
-            QLabel("★ 按主题和发件人标记活动、作业及通知。双击可加入待办。")
+            QLabel("只显示学业、学校通知、活动和验证码。双击非验证码邮件可加入待办。")
         )
 
         def add(item):
+            if not item.data(Qt.UserRole):
+                return
             self.addtask(item.data(Qt.UserRole))
             self.save()
             status.setText("已加入待办")
 
         listing.itemDoubleClicked.connect(add)
-        self.mail_widgets = (status, listing)
+        self.mail_widgets = (status, listing, select, buttons)
+        select.currentChanged.connect(self.render_mail)
         self.render_mail()
         d.exec_()
         self.mail_widgets = None
+        d.deleteLater()
 
-    def render_mail(self):
+    def render_mail(self, *args):
         if not getattr(self, "mail_widgets", None):
             return
-        status, listing = self.mail_widgets
-        status.setText(
-            "    ".join(k + " · " + self.mail_status.get(k, "未连接") for k in BOXES)
-        )
+        status, listing, select, buttons = self.mail_widgets
+        self.mail_index = select.currentIndex()
+        box = BOXES[self.mail_index]
+        linked = self.marker(box).exists()
+        busy = box in self.mail_busy
+        for i, button in enumerate(buttons):
+            button.setEnabled(not busy and (i == 0 or linked))
+        buttons[0].setText("重新连接" if linked else "连接")
         listing.clear()
-        rows = [(box, *r) for box, data in self.mail_data.items() for r in data]
-        for box, subject, sender, info in sorted(
-            rows, key=lambda x: not PRIORITY.search(" ".join(x[1:3]))
-        ):
+        for subject, sender, info in self.mail_data.get(box, []):
+            category = classify(box, subject, sender, info if box == "Gmail" else "")
+            if not category:
+                continue
             title = subject or "无主题"
-            star = "★ " if PRIORITY.search(subject + " " + sender) else ""
+            detail = format_info(box, info)
             item = QListWidgetItem(
-                star + title + "\n" + box + "  ·  " + sender + "  " + info
+                "【" + category + "】 " + title + "\n  " + sender + "   " + detail
             )
-            item.setData(Qt.UserRole, title)
+            if category != "验证码":
+                item.setData(Qt.UserRole, title)
             listing.addItem(item)
+        state = self.mail_status.get(box, "等待同步" if linked else "未连接")
+        count = listing.count()
+        status.setText(
+            state
+            + "    ·    "
+            + (str(count) + " 封重要邮件" if count else "暂无重要邮件")
+        )
