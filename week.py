@@ -58,6 +58,7 @@ def readbook(path):
 
 pal = [
     ("数学", "MAA", "e9e8ff", "5447a2", "Math"),
+    ("经济", "经济", "fef0d6", "8c5412", "Econ"),
     ("物理", "物理", "dceefc", "205d97", "Phy"),
     ("计算机", "计算机", "d8f3ee", "14645d", "CS"),
     ("英语 B", "英语", "ffe9d9", "984928", "EB"),
@@ -81,5 +82,5 @@ def style(t):
 
 
 def room(t):
-    m = re.search(r"(\d{3})$", t)
+    m = re.search(r"([A-Za-z]?\d{3})$", t)
     return m[1] if m else ""

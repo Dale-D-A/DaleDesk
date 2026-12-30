@@ -15,6 +15,7 @@ def match(p, rules):
     name = p.stem.replace("_", " ")
     custom = {
         "数学": r"\b(maa|maths?|trigonometry|calculus|algebra|math aa)\b|数学",
+        "经济": r"\b(econ|economics|micro|macro|oligopoly|elasticity|gdp|inflation)\b|经济",
         "物理": r"\b(phy|mechanics|waves|kinematics|emf)\b|内阻|电动势",
         "英语": r"\b(EB|ielts|toefl)\b",
         "哲学": r"\b(phi|ethics)\b",

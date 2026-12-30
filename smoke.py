@@ -57,9 +57,24 @@ w.scan()
 w.scan()
 assert len(w.inbox.state["pending"]) == 1
 if hasattr(__import__("campus"), "validate"):
-    import campus
+    import campus, datetime as dt, week
 
     assert w.week.cached and w.week.classes
+    assert week.room("201") == "201" and week.room("经济 HL A201") == "A201"
+    # Verify timetable-aware recording auto-detection & collapsible drawer
+    w.goto(2)
+    assert not w.recDrawer.isVisible()
+    w.toggle_rec_options()
+    assert w.recDrawer.isVisible()
+    w.toggle_rec_options()
+    assert not w.recDrawer.isVisible()
+    w.course.setText("物理 HL（调休）")
+    assert w.active_course_name() == "物理 HL（调休）"
+    w.course.clear()
+    assert (
+        campus.validate("webcal://demo.managebac.cn/student/events/token/demo")
+        == "https://demo.managebac.cn/student/events/token/demo"
+    )
     assert (
         campus.parse("BEGIN:VEVENT\nDTSTART:20300112\nSUMMARY:Demo\nEND:VEVENT")[0][1]
         == "Demo"
