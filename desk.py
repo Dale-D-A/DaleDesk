@@ -337,7 +337,9 @@ class Desk(Mail, Connections, QWidget):
         for title, path in [("我的资料", ROOT), ("IB 总目录", IB)] + [
             (v, IB / "IB G11" / k) for k, v in SUB.items()
         ]:
-            menu.addAction(title).triggered.connect(lambda checked=False, p=path: showfile(p))
+            menu.addAction(title).triggered.connect(
+                lambda checked=False, p=path: showfile(p)
+            )
         menu.addSeparator()
         menu.addAction("导入课表 Excel…", self.import_schedule)
         if SOURCE.exists():
@@ -660,7 +662,7 @@ class Desk(Mail, Connections, QWidget):
         shown = manual or auto_name
         self.course.setPlaceholderText(f"留空自动按课表：{auto_name}")
         if self.rec:
-            self.recCourseLabel.setText(shown)
+            self.recCourseLabel.setText(self.recording_name)
             self.recHintLabel.setText("● 正在录音 · 再点一次麦克风结束并转写")
         else:
             self.recCourseLabel.setText(shown)
@@ -832,6 +834,7 @@ class Desk(Mail, Connections, QWidget):
         self.size = 0
         self.marks.clear()
         self.io.readyRead.connect(self.drain)
+        self.recording_name = self.active_course_name()
         self._set_mic_visual(True)
         for w in [self.course, self.date, self.mic, self.lang]:
             w.setEnabled(False)
@@ -879,6 +882,8 @@ class Desk(Mail, Connections, QWidget):
         if not self.rec:
             return
         self.drain()
+        if not self.rec:
+            return
         self.io.readyRead.disconnect()
         self.rec.stop()
         self.rec = None

@@ -63,6 +63,10 @@ w.mail_data = {
 }
 
 
+for box, rows in w.mail_data.items():
+    w.mail_data[box] = [(*entry, str(i)) for i, entry in enumerate(rows)]
+
+
 def check_mail():
     status, listing, select, buttons = w.mail_widgets
     assert listing.count() == 1 and "校车" in listing.item(0).text()
@@ -71,11 +75,31 @@ def check_mail():
     select.setCurrentIndex(1)
     assert not w.filtered_button.isChecked()
     assert listing.count() == 1 and "验证码" in listing.item(0).text()
-    listing.itemDoubleClicked.emit(listing.item(0))
-    assert not w.entries()
+    listing.setCurrentRow(0)
+    add = next(
+        b
+        for b in listing.window().findChildren(desk.QPushButton)
+        if b.text() == "加入待办"
+    )
+    assert not add.isVisible()
     select.setCurrentIndex(2)
-    assert listing.count() == 1 and "Assignment" in listing.item(0).text()
-    listing.itemDoubleClicked.emit(listing.item(0))
+    listing.setCurrentRow(0)
+    assert add.isVisible()
+
+    def inspect():
+        dialog = QApplication.activeModalWidget()
+        assert dialog.findChild(desk.QPlainTextEdit).toPlainText() == "Test body"
+        dialog.accept()
+
+    with (
+        patch.object(mail_view, "read_body", return_value=("<p>Test body</p>", True)),
+        patch.object(w, "run", lambda fn, done: done(fn())),
+    ):
+        QTimer.singleShot(80, inspect)
+        listing.itemDoubleClicked.emit(listing.item(0))
+    assert not w.entries()
+    add.click()
+    assert not add.isEnabled()
     QApplication.activeModalWidget().accept()
 
 
@@ -150,4 +174,3 @@ if hasattr(__import__("campus"), "validate"):
         raise AssertionError()
 w.close()
 print("OK")
-

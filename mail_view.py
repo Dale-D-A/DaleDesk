@@ -1,3 +1,8 @@
+import base64
+from contextlib import contextmanager
+from PyQt5.QtWidgets import QPlainTextEdit
+from PyQt5.QtGui import QTextDocument
+
 """Opt-in mail summaries. Credentials never belong in the source tree."""
 
 import email
@@ -136,7 +141,7 @@ def google_session(root, config=None):
         auth = flow.run_local_server(
             host="127.0.0.1",
             port=0,
-            timeout_seconds=150,
+            timeout_seconds=900,
             prompt="consent",
             authorization_prompt_message=None,
         )
@@ -176,9 +181,41 @@ def fetch(root, box, config=None):
                         headers.get("subject", ""),
                         headers.get("from", ""),
                         item.get("snippet", ""),
+                        msg["id"],
                     )
                 )
             return result
+    with mailbox(root, box, config) as (conn, validity):
+        status, data = conn.uid("search", None, "ALL")
+        if status != "OK":
+            raise ValueError()
+        limit = 100 if box == BOXES[0] else 30
+        ids = data[0].split()[-limit:]
+        if not ids:
+            return []
+        status, data = conn.uid(
+            "fetch",
+            b",".join(ids),
+            "(UID BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE)])",
+        )
+        if status != "OK":
+            raise ValueError()
+        rows = []
+        for pair in data:
+            if isinstance(pair, tuple):
+                match = re.search(rb"\bUID\s+(\d+)", pair[0], re.I)
+                if not match:
+                    raise ValueError("missing UID")
+                msg = email.message_from_bytes(pair[1], policy=email.policy.default)
+                rows.append(
+                    tuple(str(msg.get(k, "")) for k in ("Subject", "From", "Date"))
+                    + (validity + ":" + match[1].decode(),)
+                )
+        return rows[::-1]
+
+
+@contextmanager
+def mailbox(root, box, config=None):
     address, code = (config or credentials(root, box))["login"]
     with imaplib.IMAP4_SSL(
         SERVERS[box], 993, ssl_context=ssl.create_default_context(), timeout=15
@@ -190,26 +227,54 @@ def fetch(root, box, config=None):
             conn._simple_command("ID", '("name" "DaleDesk" "version" "1.0")')
         if conn.select("INBOX", readonly=True)[0] != "OK":
             raise ValueError()
-        status, data = conn.uid("search", None, "ALL")
-        if status != "OK":
+        validity = conn.response("UIDVALIDITY")[1][0]
+        if not validity:
+            raise ValueError("missing UIDVALIDITY")
+        yield conn, validity.decode()
+
+
+LIMIT = 16 * 1024 * 1024
+
+
+def read_body(root, box, key):
+    if box == "Gmail":
+        if not re.fullmatch("[a-zA-Z0-9_-]+", key):
             raise ValueError()
-        limit = 100 if box == BOXES[0] else 30
-        ids = data[0].split()[-limit:]
-        if not ids:
-            return []
-        status, data = conn.uid(
-            "fetch", b",".join(ids), "(BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE)])"
-        )
-        if status != "OK":
+        with google_session(root) as session:
+            url = GMAIL + "messages/" + key
+            meta = session.get(
+                url, params={"format": "minimal", "fields": "sizeEstimate"}, timeout=15
+            )
+            meta.raise_for_status()
+            if meta.json().get("sizeEstimate", 0) > LIMIT:
+                raise OverflowError()
+            response = session.get(
+                url, params={"format": "raw", "fields": "raw"}, timeout=25
+            )
+            response.raise_for_status()
+            raw = base64.urlsafe_b64decode(response.json()["raw"] + "===")
+    else:
+        expected, uid = key.split(":")
+        if not uid.isdigit():
             raise ValueError()
-        rows = []
-        for pair in data:
-            if isinstance(pair, tuple):
-                msg = email.message_from_bytes(pair[1], policy=email.policy.default)
-                rows.append(
-                    tuple(str(msg.get(k, "")) for k in ("Subject", "From", "Date"))
-                )
-        return rows[::-1]
+        with mailbox(root, box) as (conn, validity):
+            if validity != expected:
+                raise ValueError()
+            status, parts = conn.uid("fetch", uid, f"(UID BODY.PEEK[]<0.{LIMIT + 1}>)")
+            if status != "OK":
+                raise ValueError()
+            raw = next(pair[1] for pair in parts if isinstance(pair, tuple))
+    if len(raw) > LIMIT:
+        raise OverflowError()
+    msg = email.message_from_bytes(raw, policy=email.policy.default)
+    body = msg.get_body(preferencelist=("plain", "html"))
+    if body is None:
+        return "没有可显示的文字正文。", False
+    try:
+        text = body.get_content()
+    except LookupError:
+        text = body.get_payload(decode=True).decode("utf8", "replace")
+    return text, body.get_content_subtype() == "html"
 
 
 def setup(parent, box):
@@ -369,24 +434,90 @@ class Mail:
         layout.addWidget(status)
         listing = QListWidget()
         layout.addWidget(listing)
-        layout.addWidget(
-            QLabel("校内来信和 ManageBac 优先保留。双击非验证码邮件可加入待办。")
+        footer = QHBoxLayout()
+        footer.addWidget(QLabel("双击阅读正文 · 验证码不写入待办"))
+        footer.addStretch()
+        add = QPushButton("加入待办")
+        add.setObjectName("primary")
+        add.hide()
+        footer.addWidget(add)
+        layout.addLayout(footer)
+
+        def selected_task():
+            items = listing.selectedItems()
+            return items[0].data(Qt.UserRole) if items else None
+
+        def update_action():
+            title = selected_task()
+            add.setVisible(bool(title))
+            exists = any(t == title for t, _ in self.entries())
+            add.setEnabled(not exists)
+            add.setText("已加入待办" if exists else "加入待办")
+
+        def save_task():
+            title = selected_task()
+            if title and not any(t == title for t, _ in self.entries()):
+                self.addtask(title)
+                self.save()
+                update_action()
+
+        listing.itemSelectionChanged.connect(update_action)
+        add.clicked.connect(save_task)
+        listing.itemDoubleClicked.connect(
+            lambda item: self.open_message(d, *item.data(Qt.UserRole + 1))
         )
-
-        def add(item):
-            if not item.data(Qt.UserRole):
-                return
-            self.addtask(item.data(Qt.UserRole))
-            self.save()
-            status.setText("已加入待办")
-
-        listing.itemDoubleClicked.connect(add)
         self.mail_widgets = (status, listing, select, buttons)
         select.currentChanged.connect(self.render_mail)
         self.render_mail()
         d.exec_()
         self.mail_widgets = None
         d.deleteLater()
+
+    def open_message(self, parent, box, key, title, sender):
+        dialog = QDialog(parent)
+        dialog.setWindowTitle(box + " · 阅读邮件")
+        dialog.resize(650, 490)
+        layout = QVBoxLayout(dialog)
+        for text in (title, sender):
+            label = QLabel()
+            label.setTextFormat(Qt.PlainText)
+            label.setText(text)
+            label.setWordWrap(True)
+            label.setTextInteractionFlags(Qt.TextSelectableByMouse)
+            layout.addWidget(label)
+        view = QPlainTextEdit()
+        view.setReadOnly(True)
+        view.setPlainText("正在读取正文…")
+        layout.addWidget(view)
+        result = []
+
+        def work():
+            try:
+                result.append(read_body(self.root, box, key))
+                return "ok"
+            except OverflowError:
+                return "邮件含附件超过 16 MB，请在原邮箱阅读。"
+            except Exception:
+                return "暂时无法读取正文，请刷新收件箱后重试。"
+
+        def done(state):
+            if not active:
+                return
+            if state != "ok":
+                view.setPlainText(state)
+                return
+            text, html = result[0]
+            if html:
+                doc = QTextDocument()
+                doc.setHtml(text)
+                text = doc.toPlainText()
+            view.setPlainText(text.strip() or "没有可显示的文字正文。")
+
+        QTimer.singleShot(0, lambda: self.run(work, done))
+        active = True
+        dialog.exec_()
+        active = False
+        dialog.deleteLater()
 
     def render_mail(self, *args):
         if not getattr(self, "mail_widgets", None):
@@ -403,8 +534,14 @@ class Mail:
         buttons[0].setText("重新连接" if linked else "连接")
         filtered = self.filtered_button.isChecked()
         hidden = 0
+        previous = listing.currentItem()
+        old = (
+            previous.data(Qt.UserRole + 1)[:2]
+            if previous and previous.isSelected()
+            else None
+        )
         listing.clear()
-        for subject, sender, info in self.mail_data.get(box, []):
+        for subject, sender, info, key in self.mail_data.get(box, []):
             category = classify(
                 box, subject, sender, info if box == "Gmail" else "", self.school_domain
             )
@@ -420,7 +557,10 @@ class Mail:
             )
             if category != "验证码":
                 item.setData(Qt.UserRole, title)
+            item.setData(Qt.UserRole + 1, [box, key, title, sender])
             listing.addItem(item)
+            if old == [box, key]:
+                listing.setCurrentItem(item)
         state = self.mail_status.get(box, "等待同步" if linked else "未连接")
         self.filtered_button.setText(
             "返回重要邮件" if filtered else f"查看已过滤 ({hidden})"
