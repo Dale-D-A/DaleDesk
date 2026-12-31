@@ -1210,7 +1210,14 @@ def launch():
 
 
 if __name__ == "__main__":
-    if sys.argv[1:2] == ["--transcribe"]:
+    if sys.argv[1:2] in (["--transcribe"], ["--check-speech"]):
+        if getattr(sys, "frozen", False):
+            sys.path.insert(0, str(BASE / "speech"))
+        if sys.argv[1] == "--check-speech":
+            from faster_whisper import WhisperModel
+            import onnxruntime, av, numpy
+
+            sys.exit(0)
         sys.argv.pop(1)
         import speech_worker  # noqa: F401
     else:

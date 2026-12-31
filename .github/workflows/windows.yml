@@ -21,6 +21,8 @@ jobs:
           $env:QT_QPA_PLATFORM = "offscreen"
           $app = Start-Process -FilePath dist/DaleDesk/DaleDesk.exe -ArgumentList "--smoke" -PassThru -WindowStyle Hidden
           if (!$app.WaitForExit(60000) -or $app.ExitCode -ne 0) {throw "Launch failed"}
+          $speech = Start-Process -FilePath dist/DaleDesk/DaleDesk.exe -ArgumentList "--check-speech" -PassThru -WindowStyle Hidden
+          if (!$speech.WaitForExit(60000) -or $speech.ExitCode -ne 0) {throw "Transcription imports failed"}
       - uses: actions/upload-artifact@v4
         with:
           name: DaleDesk-Windows-x64

@@ -1,4 +1,4 @@
 PyQt5==5.15.11
 keyring>=25,<26
 google-auth-oauthlib>=1.2,<2
-faster-whisper>=1.1,<2
+-r speech-requirements.txt
