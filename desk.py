@@ -16,6 +16,7 @@ NOTES = ROOT / "课堂"
 ARCH = ROOT / "分类归档"
 SUB = {
     "Math": "数学",
+    "Econ": "经济",
     "Phy": "物理",
     "CS": "计算机",
     "EB": "英语",
@@ -29,6 +30,7 @@ for folder in (ROOT, NOTES, ARCH, IB, *(IB / "IB G11" / k for k in [*SUB, "FRC"]
     folder.mkdir(exist_ok=True, parents=True)
 RULES = {
     "数学": r"数学|math|calculus|algebra",
+    "经济": r"经济|econ|economics|micro|macro",
     "物理": r"物理|physics|logger pro|\.cmbl$",
     "计算机": r"计算机|computer science|(?<![a-z])cs(?![a-z])|python|\.py$",
     "英语": r"英语|english",
@@ -273,12 +275,19 @@ class Desk(Mail, Connections, QWidget):
 
         self.init_links(ROOT, IB, RULES, SUB)
         self.init_mail()
+        self._init_shortcuts()
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.tick)
         self.timer.start(250)
         self.goto(0)
         if not (ROOT / "欢迎完成").exists():
             QTimer.singleShot(150, self.tour)
+
+    def _init_shortcuts(self):
+        for idx, seq in enumerate(["Ctrl+1", "Ctrl+2", "Ctrl+3", "Ctrl+4"]):
+            QShortcut(QKeySequence(seq), self, activated=lambda n=idx: self.goto(n))
+        QShortcut(QKeySequence("Ctrl+R"), self, activated=self.refresh)
+        QShortcut(QKeySequence("Ctrl+Shift+R"), self, activated=self.toggle_record)
 
     def tour(self):
         QMessageBox.information(
@@ -302,6 +311,8 @@ class Desk(Mail, Connections, QWidget):
             )
         if n == 0:
             self.refresh()
+        if n == 2:
+            self.update_record_header()
         if n == 3:
             self.reload()
 
@@ -348,6 +359,7 @@ class Desk(Mail, Connections, QWidget):
             if not self.rec:
                 self.course.setText(name)
                 self.date.setDate(QDate.currentDate())
+                self.update_record_header()
             self.goto(2)
 
         m.addAction("进入课堂录音", visit)
@@ -474,6 +486,7 @@ class Desk(Mail, Connections, QWidget):
             + ("示例课表" if self.week.cached else "常规课表")
             + "，考试和调课以学校通知为准"
         )
+        self.update_record_header(now)
         self.agenda(deadlines(), now)
 
     def addtask(self, t, c=False):
@@ -604,36 +617,139 @@ class Desk(Mail, Connections, QWidget):
         self.reported = None
         self.populate([(p, category(p), None) for p in paths])
 
+    def detect_course(self, now=None):
+        now = now or dt.datetime.now()
+        wd = now.weekday()
+        cur = now.hour * 60 + now.minute
+
+        def to_min(hm):
+            h, m = hm.split(":")
+            return int(h) * 60 + int(m)
+
+        upcoming = None
+        recent = None
+        for d, i, n, t in getattr(self.week, "classes", []):
+            if d != wd:
+                continue
+            a, b = self.week.slots[i][0], self.week.slots[i + n - 1][1]
+            sa, sb = to_min(a), to_min(b)
+            name = style(t)[0]
+            if sa <= cur < sb:
+                return name, f"正在上课 · {a}–{b}"
+            if sa - 15 <= cur < sa and upcoming is None:
+                upcoming = (name, f"即将上课 · {a}–{b}")
+            if sb <= cur <= sb + 10:
+                recent = (name, f"刚结束 · {a}–{b}")
+        if upcoming:
+            return upcoming
+        if recent:
+            return recent
+        return "课堂录音", "当前无排课 · 调休可在右上角手填"
+
+    def active_course_name(self, now=None):
+        manual = self.course.text().strip()
+        if manual:
+            return manual
+        return self.detect_course(now)[0]
+
+    def update_record_header(self, now=None):
+        if not hasattr(self, "recCourseLabel"):
+            return
+        auto_name, auto_hint = self.detect_course(now)
+        manual = self.course.text().strip()
+        shown = manual or auto_name
+        self.course.setPlaceholderText(f"留空自动按课表：{auto_name}")
+        if self.rec:
+            self.recCourseLabel.setText(shown)
+            self.recHintLabel.setText("● 正在录音 · 再点一次麦克风结束并转写")
+        else:
+            self.recCourseLabel.setText(shown)
+            hint = (
+                "已手动指定课程 · 点麦克风开始录音"
+                if manual
+                else f"{auto_hint} · 点麦克风开始录音"
+            )
+            self.recHintLabel.setText(hint)
+
+    def toggle_rec_options(self):
+        vis = not self.recDrawer.isVisible()
+        self.recDrawer.setVisible(vis)
+        self.recMoreBtn.setText("收起设置 ▴" if vis else "调休 / 设置 ▾")
+
+    def toggle_record(self):
+        if self.rec:
+            self.finish()
+        else:
+            self.begin()
+
+    def _set_mic_visual(self, recording):
+        self.micToggle.setProperty("recording", recording)
+        self.micToggle.style().unpolish(self.micToggle)
+        self.micToggle.style().polish(self.micToggle)
+        self.micToggle.setIcon(
+            glyph("stop" if recording else "mic", "#ffffff", 28 if recording else 32)
+        )
+        self.micToggle.setIconSize(QSize(28, 28) if recording else QSize(32, 32))
+        self.micToggle.setToolTip("点击结束并转写" if recording else "点击立即开始录音")
+
     def record(self, l):
-        a = card(l)
-        self.course = field("课程名称，例如 Physics HL")
+        hero = Panel(3)
+        l.addWidget(hero)
+        h = QVBoxLayout(hero)
+        h.setContentsMargins(18, 12, 18, 14)
+        h.setSpacing(8)
+
+        self.recMoreBtn = btn("调休 / 设置 ▾", self.toggle_rec_options, "flat")
+        self.recMoreBtn.setToolTip("调休时手动修改课程名，或切换麦克风、导入已有录音")
+        row(h, None, self.recMoreBtn)
+
+        self.micToggle = QPushButton()
+        self.micToggle.setObjectName("recBtn")
+        self.micToggle.setFixedSize(76, 76)
+        self.micToggle.setCursor(Qt.PointingHandCursor)
+        self.micToggle.clicked.connect(self.toggle_record)
+        self._set_mic_visual(False)
+        row(h, None, self.micToggle, None)
+
+        self.recCourseLabel = label("", "title")
+        self.recCourseLabel.setAlignment(Qt.AlignCenter)
+        h.addWidget(self.recCourseLabel)
+
+        self.recHintLabel = label("", "dim")
+        self.recHintLabel.setAlignment(Qt.AlignCenter)
+        h.addWidget(self.recHintLabel)
+
+        self.elapsed = label("00:00:00", "timer")
+        self.elapsed.setAlignment(Qt.AlignCenter)
+        h.addWidget(self.elapsed)
+
+        self.level = QProgressBar()
+        self.level.setTextVisible(False)
+        self.level.setFixedHeight(6)
+        h.addWidget(self.level)
+
+        self.recDrawer = QWidget()
+        self.recDrawer.setVisible(False)
+        dl = QVBoxLayout(self.recDrawer)
+        dl.setContentsMargins(2, 8, 2, 0)
+        dl.setSpacing(8)
+        self.course = field("留空自动按课表识别，调休时可手填课程名")
+        self.course.textChanged.connect(lambda _: self.update_record_header())
         self.date = QDateEdit(QDate.currentDate())
         self.date.setDisplayFormat("yyyy-MM-dd")
         self.date.setCalendarPopup(True)
         self.lang = QComboBox()
         self.lang.addItems(["自动识别", "中文为主", "英文为主"])
-        a.addWidget(self.course)
-        row(a, self.date, self.lang)
+        row(dl, label("课程（调休可填）", "dim"), self.course, self.date, self.lang)
         self.mics = QAudioDeviceInfo.availableDevices(QAudio.AudioInput)
         self.mic = QComboBox()
         self.mic.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self.mic.setMinimumWidth(64)
         self.mic.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
         self.mic.addItems([m.deviceName() for m in self.mics])
-        row(a, label("麦克风", "dim"), self.mic, btn("导入已有录音", self.importAudio))
-        hero = Panel(3)
-        l.addWidget(hero)
-        h = QVBoxLayout(hero)
-        h.setContentsMargins(18, 12, 18, 12)
-        self.elapsed = label("00:00:00", "timer")
-        self.start = btn("开始录音", self.begin, "mint")
-        self.stop = btn("结束并转写", self.finish)
-        self.stop.setEnabled(False)
-        row(h, self.elapsed, None, self.start, self.stop)
-        self.level = QProgressBar()
-        self.level.setTextVisible(False)
-        self.level.setFixedHeight(6)
-        h.addWidget(self.level)
+        row(dl, label("麦克风", "dim"), self.mic, btn("导入已有录音", self.importAudio))
+        h.addWidget(self.recDrawer)
+
         l = card(l)
         self.mark = field("记下关键词，按回车添加时间标记")
         self.mark.returnPressed.connect(self.bookmark)
@@ -647,14 +763,10 @@ class Desk(Mail, Connections, QWidget):
         )
         self.status.setMinimumWidth(390)
         row(l, self.status, None, btn("去笔记本", lambda: self.goto(3)))
+        self.update_record_header()
 
     def new(self):
-        t = self.course.text().strip()
-        if not t:
-            QMessageBox.information(
-                self, "还差课程名", "先填课程名称，日期默认为今天。"
-            )
-            return
+        t = self.active_course_name()
         name = (
             self.date.date().toString("yyyy-MM-dd")
             + " "
@@ -720,11 +832,13 @@ class Desk(Mail, Connections, QWidget):
         self.size = 0
         self.marks.clear()
         self.io.readyRead.connect(self.drain)
-        self.start.setEnabled(False)
-        self.stop.setEnabled(True)
+        self._set_mic_visual(True)
         for w in [self.course, self.date, self.mic, self.lang]:
             w.setEnabled(False)
-        self.status.setText("正在录音，请确认音量条有变化。切换页面不会中断录音。")
+        self.update_record_header()
+        self.status.setText(
+            f"正在录音（{self.active_course_name()}），请确认音量条有变化。切换页面不会中断录音。"
+        )
 
     def drain(self):
         if not self.rec:
@@ -771,10 +885,11 @@ class Desk(Mail, Connections, QWidget):
         self.wav.close()
         self.badge.setText("")
         self.level.setValue(0)
-        self.start.setEnabled(True)
-        self.stop.setEnabled(False)
+        self.elapsed.setText("00:00:00")
+        self._set_mic_visual(False)
         for w in [self.course, self.date, self.mic, self.lang]:
             w.setEnabled(True)
+        self.update_record_header()
         if not self.size:
             self.status.setText("未录到声音，请检查麦克风权限。")
             return
@@ -807,6 +922,13 @@ class Desk(Mail, Connections, QWidget):
             self.reload(self.current or path)
             if path == self.current:
                 self.libstatus.setText(t)
+            if self.tray and t.startswith("转写完成"):
+                self.tray.showMessage(
+                    "课堂转写完成",
+                    path.name + " · 可在笔记本中查看",
+                    QSystemTrayIcon.Information,
+                    5000,
+                )
 
         self.run(work, done)
 
@@ -960,6 +1082,11 @@ class Desk(Mail, Connections, QWidget):
             t = "%02d:%02d:%02d" % (sec // 3600, sec // 60 % 60, sec % 60)
             self.elapsed.setText(t)
             self.badge.setText("● " + t if self.width() > 540 else "●")
+            pulse = int(time.monotonic() * 2) % 2 == 0
+            if self.micToggle.property("pulse") != pulse:
+                self.micToggle.setProperty("pulse", pulse)
+                self.micToggle.style().unpolish(self.micToggle)
+                self.micToggle.style().polish(self.micToggle)
             if self.rec.error() != QAudio.NoError:
                 self.finish()
                 QMessageBox.warning(
@@ -991,7 +1118,7 @@ QWidget{font:12px "PingFang SC";color:#2c323c;background:transparent}
 QDialog,QMessageBox,QMenu,QToolTip,QAbstractItemView{background:#fafbfd}
 #rail{background:rgba(255,255,255,105);border-bottom:1px solid rgba(255,255,255,155)}
 #glass,#card,#hero{background:rgba(255,255,255,204);border:1px solid rgba(255,255,255,230);border-radius:15px}
-#logo{color:#262d37;font:500 15px "Segoe UI";padding-left:8px}
+#logo{color:#262d37;font:500 15px ".AppleSystemUIFont","SF Pro Display","Helvetica Neue";padding-left:8px}
 QPushButton{background:rgba(255,255,255,156);border:1px solid rgba(140,150,170,36);border-radius:8px;padding:5px 10px;color:#414855}
 QPushButton:hover{background:white;border-color:#d1d6e1}
 #nav{background:transparent;border:none;padding:6px 8px;color:#dee6f7}
@@ -999,7 +1126,7 @@ QPushButton:hover{background:white;border-color:#d1d6e1}
 #nav:checked{background:rgba(255,255,255,215);color:#191e27;font-family:"PingFang SC"}
 #title{font:17px "PingFang SC"} #head{font:13px "PingFang SC"}
 #dim{color:#637080;font-size:11px}
-#clock,#timer{font:500 24px 'Segoe UI'}
+#clock,#timer{font:500 24px ".AppleSystemUIFont","SF Pro Display","Helvetica Neue"}
 #primary,#mint{background:#343d49;color:white} #primary:hover,#mint:hover{background:#1c222c}
 QPushButton:disabled{color:#9fa5ae}
 QMenu{padding:4px;border:1px solid #dce3ed}QMenu::item{padding:7px 16px}QMenu::item:selected{background:#e8edf4}
@@ -1035,6 +1162,11 @@ QTabBar::tab:selected{background:#dce6fa;color:#213866}
 QListWidget::item:selected{background:#dce6fa;border-radius:6px}
 #flat{color:#455c85}
 QDialog{background:#f2f5fc}
+#recBtn{background:#253f70;border:4px solid rgba(37,63,112,48);border-radius:38px;padding:0}
+#recBtn:hover{background:#345694;border-color:rgba(52,86,148,90)}
+#recBtn[recording="true"]{background:#c93842;border:4px solid rgba(201,56,66,95)}
+#recBtn[recording="true"][pulse="true"]{border:4px solid rgba(255,150,155,215)}
+#recBtn[recording="true"]:hover{background:#dc444f}
 
 """
 STYLE = STYLE.replace("CHECKFILE", (BASE / "checkmark.svg").as_posix()).replace(

@@ -10,6 +10,8 @@ def origin(url):
 
 
 def validate(url):
+    if url.startswith("webcal://"):
+        url = "https://" + url[len("webcal://") :]
     if not url.startswith(origin(url) + "student/events/token/") or any(
         c.isspace() for c in url
     ):
