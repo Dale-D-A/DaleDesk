@@ -51,8 +51,23 @@ EVENT = re.compile(
 )
 
 
-def classify(box, subject, sender, preview=""):
+def classify(box, subject, sender, preview="", school_domain=""):
     domain = parseaddr(sender)[1].rpartition("@")[2].lower()
+    if (
+        (
+            school_domain
+            and (domain == school_domain or domain.endswith("." + school_domain))
+        )
+        or domain in ("managebac.com", "managebac.cn")
+        or domain.endswith((".managebac.com", ".managebac.cn"))
+    ):
+        return (
+            "验证码"
+            if OTP.search(subject + " " + preview)
+            else "校内来信"
+            if "managebac" not in domain
+            else "ManageBac"
+        )
     if ADS.search(subject):
         return ""
     if OTP.search(subject):
@@ -178,7 +193,8 @@ def fetch(root, box, config=None):
         status, data = conn.uid("search", None, "ALL")
         if status != "OK":
             raise ValueError()
-        ids = data[0].split()[-30:]
+        limit = 100 if box == BOXES[0] else 30
+        ids = data[0].split()[-limit:]
         if not ids:
             return []
         status, data = conn.uid(
@@ -230,6 +246,7 @@ def setup(parent, box):
 
 class Mail:
     def init_mail(self):
+        self.school_domain = ""
         self.mail_data = {}
         self.mail_status = {}
         self.mail_busy = set()
@@ -254,10 +271,15 @@ class Mail:
         self.mail_status[box] = "连接中…"
         self.render_mail()
         result = []
+        domains = []
 
         def work():
             try:
-                result.extend(fetch(self.root, box, config))
+                login = config
+                if box == BOXES[0]:
+                    login = config or credentials(self.root, box)
+                    domains.append(login["login"][0].rpartition("@")[2].lower())
+                result.extend(fetch(self.root, box, login))
                 if config and box != "Gmail":
                     credentials(self.root, box, config)
                 self.marker(box).touch()
@@ -268,6 +290,8 @@ class Mail:
         def done(status):
             self.mail_busy.discard(box)
             if status == "ok":
+                if domains:
+                    self.school_domain = domains[0]
                 self.mail_data[box] = result
                 self.mail_status[box] = "已同步 " + str(len(result)) + " 封"
             else:
@@ -322,6 +346,8 @@ class Mail:
             try:
                 credentials(self.root, box, {})
                 self.marker(box).unlink(missing_ok=True)
+                if box == BOXES[0]:
+                    self.school_domain = ""
                 self.mail_data.pop(box, None)
                 self.mail_status.pop(box, None)
             except Exception:
@@ -333,6 +359,10 @@ class Mail:
             button.clicked.connect(fn)
             row.addWidget(button)
             buttons.append(button)
+        self.filtered_button = QPushButton("查看已过滤")
+        self.filtered_button.setCheckable(True)
+        self.filtered_button.toggled.connect(self.render_mail)
+        row.addWidget(self.filtered_button)
         layout.addLayout(row)
         status = QLabel()
         status.setWordWrap(True)
@@ -340,7 +370,7 @@ class Mail:
         listing = QListWidget()
         layout.addWidget(listing)
         layout.addWidget(
-            QLabel("只显示学业、学校通知、活动和验证码。双击非验证码邮件可加入待办。")
+            QLabel("校内来信和 ManageBac 优先保留。双击非验证码邮件可加入待办。")
         )
 
         def add(item):
@@ -362,6 +392,8 @@ class Mail:
         if not getattr(self, "mail_widgets", None):
             return
         status, listing, select, buttons = self.mail_widgets
+        if select.currentIndex() != getattr(self, "mail_index", 0):
+            self.filtered_button.setChecked(False)
         self.mail_index = select.currentIndex()
         box = BOXES[self.mail_index]
         linked = self.marker(box).exists()
@@ -369,11 +401,18 @@ class Mail:
         for i, button in enumerate(buttons):
             button.setEnabled(not busy and (i == 0 or linked))
         buttons[0].setText("重新连接" if linked else "连接")
+        filtered = self.filtered_button.isChecked()
+        hidden = 0
         listing.clear()
         for subject, sender, info in self.mail_data.get(box, []):
-            category = classify(box, subject, sender, info if box == "Gmail" else "")
+            category = classify(
+                box, subject, sender, info if box == "Gmail" else "", self.school_domain
+            )
             if not category:
+                hidden += 1
+            if bool(category) == filtered:
                 continue
+            category = category or "已过滤"
             title = subject or "无主题"
             detail = format_info(box, info)
             item = QListWidgetItem(
@@ -383,7 +422,13 @@ class Mail:
                 item.setData(Qt.UserRole, title)
             listing.addItem(item)
         state = self.mail_status.get(box, "等待同步" if linked else "未连接")
+        self.filtered_button.setText(
+            "返回重要邮件" if filtered else f"查看已过滤 ({hidden})"
+        )
         count = listing.count()
+        if filtered:
+            status.setText(f"{state}    ·    已过滤 {count} 封")
+            return
         status.setText(
             state
             + "    ·    "

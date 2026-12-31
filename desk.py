@@ -1,3 +1,4 @@
+from task_list import TaskList
 from star import Panel, Vista, sky
 from mail_view import Mail
 from connections import Connections
@@ -325,7 +326,7 @@ class Desk(Mail, Connections, QWidget):
         for title, path in [("我的资料", ROOT), ("IB 总目录", IB)] + [
             (v, IB / "IB G11" / k) for k, v in SUB.items()
         ]:
-            menu.addAction(title, lambda _, p=path: showfile(p))
+            menu.addAction(title).triggered.connect(lambda checked=False, p=path: showfile(p))
         menu.addSeparator()
         menu.addAction("导入课表 Excel…", self.import_schedule)
         if SOURCE.exists():
@@ -408,14 +409,16 @@ class Desk(Mail, Connections, QWidget):
         d = card(right)
         title = heading("待办", "tick")
         self.total = title.title
-        row(d, title, None, btn("清除已完成", self.clearDone, "flat"))
+        self.undoTask = btn("撤销", lambda: self.tasks.undo_delete(), "flat")
+        self.undoTask.hide()
+        row(d, title, None, self.undoTask, btn("清除已完成", self.clearDone, "flat"))
         self.entry = field("添加待办，回车保存")
         self.entry.returnPressed.connect(self.add)
         add = btn("", self.add, "tool")
         add.setIcon(glyph("plus"))
         add.setToolTip("添加待办")
         row(d, self.entry, add)
-        self.tasks = QListWidget()
+        self.tasks = TaskList()
         self.tasks.setMinimumHeight(30)
         d.addWidget(self.tasks)
         a = card(right)
@@ -441,6 +444,8 @@ class Desk(Mail, Connections, QWidget):
         if self.taskfile.exists():
             for t, c in json.loads(self.taskfile.read_text(encoding="utf-8")):
                 self.addtask(t, c)
+        self.tasks.canUndo.connect(self.undoTask.setVisible)
+        self.tasks.changed.connect(self.save)
         self.tasks.itemChanged.connect(self.save)
         self.count()
 
@@ -484,10 +489,13 @@ class Desk(Mail, Connections, QWidget):
             self.save()
 
     def clearDone(self):
-        for i in reversed(range(self.tasks.count())):
-            if self.tasks.item(i).checkState():
-                self.tasks.takeItem(i)
-        self.save()
+        self.tasks.remove_rows(
+            [
+                i
+                for i in range(self.tasks.count())
+                if self.tasks.item(i).checkState() == Qt.Checked
+            ]
+        )
 
     def entries(self):
         return [
@@ -1009,7 +1017,7 @@ QTabBar::tab:selected{background:#d8e7e1;color:#203f32}
 
 QComboBox::drop-down,QDateEdit::drop-down{border:none;width:20px}
 QComboBox::down-arrow,QDateEdit::down-arrow{image:url(ARROW);width:10px;height:7px}
-QTableWidget::indicator { width:13px;height:13px;border:1px solid #91a69f;border-radius:4px;background:white;} QTableWidget::indicator:checked {background:#2d6456;image:url(CHECKFILE);} QTableCornerButton::section{background:transparent;border:none}
+QListWidget::indicator, QTableWidget::indicator { width:13px;height:13px;border:1px solid #91a69f;border-radius:4px;background:white;} QListWidget::indicator:checked, QTableWidget::indicator:checked {background:#2d6456;image:url(CHECKFILE);} QTableCornerButton::section{background:transparent;border:none}
 
 QProgressBar{background:#d4dae4;border:none} QProgressBar::chunk{background:#628576}
 QScrollBar:vertical{width:5px;background:transparent} QScrollBar::handle:vertical{background:#c7ced9;min-height:24px;border-radius:2px}
@@ -1065,4 +1073,3 @@ if __name__ == "__main__":
         import speech_worker  # noqa: F401
     else:
         launch()
-
