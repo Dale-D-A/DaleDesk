@@ -3,7 +3,20 @@ import os, hashlib, json, re
 
 
 def downloads():
-    return Path.home() / "Downloads"
+    import winreg
+
+    try:
+        with winreg.OpenKey(
+            winreg.HKEY_CURRENT_USER,
+            r"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders",
+        ) as k:
+            return Path(
+                os.path.expandvars(
+                    winreg.QueryValueEx(k, "{374DE290-123F-4565-9164-39C4925E467B}")[0]
+                )
+            )
+    except OSError:
+        return Path.home() / "Downloads"
 
 
 def match(p, rules):

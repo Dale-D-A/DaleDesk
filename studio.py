@@ -6,7 +6,7 @@ from star import icon
 
 
 def font(px, medium=False):
-    f = QFont("PingFang SC", -1, QFont.Medium if medium else QFont.Normal)
+    f = QFont("Microsoft YaHei UI", -1, QFont.Medium if medium else QFont.Normal)
     f.setPixelSize(px)
     f.setHintingPreference(QFont.PreferNoHinting)
     f.setStyleStrategy(QFont.PreferAntialias)

@@ -311,7 +311,7 @@ class Connections:
             self.sync()
         except Exception:
             QMessageBox.warning(
-                self, "设置失败", "请检查 ManageBac 订阅链接和钥匙串权限。"
+                self, "设置失败", "请检查 ManageBac 订阅链接和Windows 凭据管理器权限。"
             )
 
     def manual_sync(self):

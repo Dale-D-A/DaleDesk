@@ -800,7 +800,7 @@ class Desk(Mail, Connections, QWidget):
             QMessageBox.warning(
                 self,
                 "没有麦克风",
-                "连接麦克风并检查 系统设置中的麦克风权限后重新打开。",
+                "连接麦克风并检查 Windows 麦克风权限后重新打开。",
             )
             return
         mic = self.mics[self.mic.currentIndex()]
@@ -915,7 +915,12 @@ class Desk(Mail, Connections, QWidget):
                 else [str(BASE / "speech_worker.py")]
             )
             with (path / "转写日志.txt").open("w", encoding="utf-8") as log:
-                p = subprocess.run(cmd + [str(path)], stdout=log, stderr=log)
+                p = subprocess.run(
+                    cmd + [str(path)],
+                    stdout=log,
+                    stderr=log,
+                    creationflags=subprocess.CREATE_NO_WINDOW,
+                )
             if p.returncode:
                 return "转写失败，录音仍保留。可在笔记本重试或查看转写日志。"
             prompt(path)
@@ -1119,19 +1124,19 @@ class Desk(Mail, Connections, QWidget):
 
 
 STYLE = """
-QWidget{font:12px "PingFang SC";color:#2c323c;background:transparent}
+QWidget{font:12px "Microsoft YaHei UI";color:#2c323c;background:transparent}
 QDialog,QMessageBox,QMenu,QToolTip,QAbstractItemView{background:#fafbfd}
 #rail{background:rgba(255,255,255,105);border-bottom:1px solid rgba(255,255,255,155)}
 #glass,#card,#hero{background:rgba(255,255,255,204);border:1px solid rgba(255,255,255,230);border-radius:15px}
-#logo{color:#262d37;font:500 15px ".AppleSystemUIFont","SF Pro Display","Helvetica Neue";padding-left:8px}
+#logo{color:#262d37;font:500 15px "Segoe UI";padding-left:8px}
 QPushButton{background:rgba(255,255,255,156);border:1px solid rgba(140,150,170,36);border-radius:8px;padding:5px 10px;color:#414855}
 QPushButton:hover{background:white;border-color:#d1d6e1}
 #nav{background:transparent;border:none;padding:6px 8px;color:#dee6f7}
 #nav:hover{background:rgba(255,255,255,112)}
-#nav:checked{background:rgba(255,255,255,215);color:#191e27;font-family:"PingFang SC"}
-#title{font:17px "PingFang SC"} #head{font:13px "PingFang SC"}
+#nav:checked{background:rgba(255,255,255,215);color:#191e27;font-family:"Microsoft YaHei UI"}
+#title{font:17px "Microsoft YaHei UI"} #head{font:13px "Microsoft YaHei UI"}
 #dim{color:#637080;font-size:11px}
-#clock,#timer{font:500 24px ".AppleSystemUIFont","SF Pro Display","Helvetica Neue"}
+#clock,#timer{font:500 24px "Segoe UI"}
 #primary,#mint{background:#343d49;color:white} #primary:hover,#mint:hover{background:#1c222c}
 QPushButton:disabled{color:#9fa5ae}
 QMenu{padding:4px;border:1px solid #dce3ed}QMenu::item{padding:7px 16px}QMenu::item:selected{background:#e8edf4}
@@ -1143,7 +1148,7 @@ QHeaderView::section,QTabBar::tab{background:#eff2f3;border-radius:8px;border:0;
 #flat{background:transparent;color:#65726f;border:0;padding:3px 6px;font-size:11px}
 #empty{background:transparent;border:none;color:#677d79;padding:12px} #empty:hover{background:#eef4f2} #flat:hover,#tool:hover{background:#e9efed}
 #tool{background:#f0f3f3;border:0;padding:6px}
-#caption{font:11px "PingFang SC";color:#446056}
+#caption{font:11px "Microsoft YaHei UI";color:#446056}
 #primary,#mint{background:#2d5149}
 QTabBar::tab:selected{background:#d8e7e1;color:#203f32}
 
@@ -1156,13 +1161,13 @@ QScrollBar:vertical{width:5px;background:transparent} QScrollBar::handle:vertica
 QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical{height:0}
 #rail{background:rgba(11,26,57,218);border-bottom:1px solid rgba(252,226,151,62)}
 #logo,#pageTitle,#clock{color:#fff8df}
-#pageTitle{font:16px 'PingFang SC'}
+#pageTitle{font:16px 'Microsoft YaHei UI'}
 #subtitle,#caption{color:#fff3cd}
 #nav:checked{background:rgba(244,214,128,36);color:#ffe395}
 #nav:hover{background:rgba(255,255,255,30)}
 #primary,#mint{background:#253f70;color:white}
 #primary:hover,#mint:hover{background:#36548e}
-#focus{background:#ffe497;color:#172b4f;border:none;font-family:'PingFang SC'}
+#focus{background:#ffe497;color:#172b4f;border:none;font-family:'Microsoft YaHei UI'}
 QTabBar::tab:selected{background:#dce6fa;color:#213866}
 QListWidget::item:selected{background:#dce6fa;border-radius:6px}
 #flat{color:#455c85}
